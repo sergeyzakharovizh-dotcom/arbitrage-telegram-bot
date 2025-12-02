@@ -1,0 +1,107 @@
+import telebot
+import requests
+from telebot import types
+
+# ВАШ ТОКЕН (получите в @BotFather)
+TOKEN = "ВСТАВЬТЕ_ТОКЕН_ЗДЕСЬ"
+
+bot = telebot.TeleBot(TOKEN)
+
+@bot.message_handler(commands=['start'])
+def start(message):
+    """Обработчик команды /start"""
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    btn1 = types.InlineKeyboardButton("🔍 Найти арбитраж", callback_data='find')
+    btn2 = types.InlineKeyboardButton("📊 BTC сейчас", callback_data='btc')
+    btn3 = types.InlineKeyboardButton("❓ Помощь", callback_data='help')
+    markup.add(btn1, btn2, btn3)
+    
+    bot.send_message(
+        message.chat.id,
+        "🤖 *Arbitrage Bot*\n\n"
+        "Проверяю арбитраж между:\n"
+        "• Bybit ↔ OKX\n"
+        "• BTC, ETH, SOL, XRP\n\n"
+        "Минимальная прибыль: 0.5%\n"
+        "Комиссии: 0.4%",
+        reply_markup=markup,
+        parse_mode='Markdown'
+    )
+
+@bot.callback_query_handler(func=lambda call: True)
+def callback_handler(call):
+    """Обработчик нажатий на кнопки"""
+    if call.data == 'btc':
+        # Проверяем цену BTC
+        try:
+            # Цена с Bybit
+            bybit_response = requests.get(
+                "https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT",
+                timeout=5
+            )
+            bybit_data = bybit_response.json()
+            bybit_price = float(bybit_data['result']['list'][0]['lastPrice'])
+            
+            # Цена с OKX
+            okx_response = requests.get(
+                "https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT",
+                timeout=5
+            )
+            okx_data = okx_response.json()
+            okx_price = float(okx_data['data'][0]['last'])
+            
+            # Расчет разницы
+            diff = abs(bybit_price - okx_price) / min(bybit_price, okx_price) * 100
+            net_profit = diff - 0.4  # Комиссии 0.4%
+            
+            # Формируем ответ
+            message_text = f"📊 *BTC/USDT*\n\n"
+            message_text += f"• Bybit: `${bybit_price:,.2f}`\n"
+            message_text += f"• OKX: `${okx_price:,.2f}`\n"
+            message_text += f"• Разница: `{diff:.3f}%`\n\n"
+            
+            if net_profit > 0.1:
+                direction = "Bybit → OKX" if bybit_price < okx_price else "OKX → Bybit"
+                message_text += f"✅ *АРБИТРАЖ!*\n"
+                message_text += f"Направление: `{direction}`\n"
+                message_text += f"Прибыль: `{net_profit:.2f}%`\n"
+                message_text += f"На $1000: `${1000 * net_profit/100:.2f}`"
+            else:
+                message_text += f"❌ *Нет арбитража*\n"
+                message_text += f"Нужно > 0.5%, сейчас {diff:.2f}%"
+                
+        except Exception as e:
+            message_text = f"❌ Ошибка: {str(e)}"
+        
+        bot.send_message(call.message.chat.id, message_text, parse_mode='Markdown')
+    
+    elif call.data == 'find':
+        bot.send_message(call.message.chat.id, "🔍 *Ищу арбитраж...*\nПока доступна только проверка BTC\nИспользуйте /start для возврата", parse_mode='Markdown')
+    
+    elif call.data == 'help':
+        help_text = "❓ *Помощь*\n\n"
+        help_text += "Бот проверяет разницу цен между Bybit и OKX\n\n"
+        help_text += "📊 *Проверяемые пары:*\n"
+        help_text += "BTC, ETH, SOL, XRP\n\n"
+        help_text += "💰 *Минимальная прибыль:* 0.5%\n"
+        help_text += "💸 *Комиссии:* 0.4% (0.1% × 4 сделки)\n\n"
+        help_text += "📱 *Команды:*\n"
+        help_text += "/start - Главное меню\n"
+        help_text += "/btc - Проверить BTC\n"
+        help_text += "/help - Эта справка"
+        
+        bot.send_message(call.message.chat.id, help_text, parse_mode='Markdown')
+
+@bot.message_handler(commands=['btc'])
+def btc_command(message):
+    """Команда /btc"""
+    callback_handler(type('Call', (), {'data': 'btc', 'message': message}))
+
+@bot.message_handler(commands=['help'])
+def help_command(message):
+    """Команда /help"""
+    callback_handler(type('Call', (), {'data': 'help', 'message': message}))
+
+print("🤖 Бот запускается...")
+print("📲 Перейдите в Telegram и напишите боту /start")
+bot.polling()
